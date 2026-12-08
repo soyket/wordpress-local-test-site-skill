@@ -1,0 +1,28 @@
+# Logs, PIDs, runtime state — never commit these.
+logs/
+*.log
+*.pid
+*.sqlite
+*.sqlite-journal
+
+# WordPress / site data — bring your own, never commit.
+site/
+site-original/
+wp-config.php
+wp-content/uploads/
+wp-content/database/
+
+# Binaries and credentials.
+bin/cloudflared
+bin/wp
+cloudflare-tunnel-token
+*tunnel-token*
+config.env
+*.muse-github-snapshot-sync.json
+
+# Poller state (last-synced SHA, failure count, logs).
+last-synced-sha
+last-master-synced-sha
+failure-count
+poller.log
+poller.lock

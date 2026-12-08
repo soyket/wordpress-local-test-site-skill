@@ -1,0 +1,15 @@
+# SSH config template for the remote test sites.
+# Copy into ~/.ssh/config (chmod 600) and fill in the placeholders.
+# One Host block per remote test site.
+
+Host <ssh-alias-staging>
+    HostName <remote-host.example>
+    User <ssh-user>
+    IdentityFile ~/.ssh/<your-key>
+    IdentitiesOnly yes
+
+Host <ssh-alias-main>
+    HostName <remote-host.example>
+    User <ssh-user>
+    IdentityFile ~/.ssh/<your-key>
+    IdentitiesOnly yes
