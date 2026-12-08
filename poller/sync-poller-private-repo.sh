@@ -135,24 +135,67 @@ if [[ "$head_sha" == "$last_sha" && "${MASTER_SHA:-}" == "$master_last_sha" ]]; 
   exit 0
 fi
 
+# True when $1 was deleted between last_sha and head_sha in the source
+# repo. A recorded path that is missing from the working copy is a
+# deletion only when git says so; otherwise it is a real missing file
+# and the sync must still fail. Renames are handled as delete-old +
+# copy-new, because git reports them that way.
+path_deleted_in_range() {
+  local path="$1"
+  if [[ -n "${last_sha:-}" ]]; then
+    git -C "$SOURCE_DIR" diff --diff-filter=D --name-only "$last_sha" "$head_sha" -- "$path" 2>/dev/null | grep -qx -- "$path"
+  else
+    git -C "$SOURCE_DIR" log --diff-filter=D --format= --name-only "$head_sha" -- "$path" 2>/dev/null | grep -qx -- "$path"
+  fi
+}
+
 sync_paths() {
   if [[ ! -s "$paths_file" ]]; then
     log_line "no_paths_to_sync head=$head_sha"
     return 1
   fi
+  local copy_file delete_file
+  copy_file="$(mktemp /tmp/plugin-sync-copy.XXXXXX)"
+  delete_file="$(mktemp /tmp/plugin-sync-delete.XXXXXX)"
+  trap 'rm -f "$copy_file" "$delete_file"' RETURN
+  : >"$copy_file"
+  : >"$delete_file"
   while IFS= read -r path; do
-    if [[ ! -f "$SOURCE_DIR/$path" ]]; then
+    if [[ -f "$SOURCE_DIR/$path" ]]; then
+      printf '%s\n' "$path" >>"$copy_file"
+    elif path_deleted_in_range "$path"; then
+      printf '%s\n' "$path" >>"$delete_file"
+      log_line "deleted_file path=$path"
+    else
       log_line "missing_source_file path=$path"
       return 1
     fi
   done <"$paths_file"
 
-  rsync -az --files-from="$paths_file" "$SOURCE_DIR/" "$LOCAL_PLUGIN_DIR/" >>"$LOG_FILE" 2>&1
-  rsync -az --files-from="$paths_file" -e "ssh -F "${SSH_CONFIG_FILE:-$HOME/.ssh/config}"" "$SOURCE_DIR/" "$STAGING_SSH_ALIAS:$STAGING_PLUGIN_DIR/" >>"$LOG_FILE" 2>&1
+  if [[ -s "$copy_file" ]]; then
+    rsync -az --files-from="$copy_file" "$SOURCE_DIR/" "$LOCAL_PLUGIN_DIR/" >>"$LOG_FILE" 2>&1
+    rsync -az --files-from="$copy_file" -e "ssh -F "${SSH_CONFIG_FILE:-$HOME/.ssh/config}"" "$SOURCE_DIR/" "$STAGING_SSH_ALIAS:$STAGING_PLUGIN_DIR/" >>"$LOG_FILE" 2>&1
+  fi
+  if [[ -s "$delete_file" ]]; then
+    while IFS= read -r path; do
+      rm -f -- "$LOCAL_PLUGIN_DIR/$path" >>"$LOG_FILE" 2>&1
+      local escaped
+      escaped="$(printf '%q' "$STAGING_PLUGIN_DIR/$path")"
+      ssh -F "$HOME/.ssh/config" "$STAGING_SSH_ALIAS" "rm -f -- ~/$escaped" >>"$LOG_FILE" 2>&1
+    done <"$delete_file"
+  fi
   ssh -F "$HOME/.ssh/config" "$STAGING_SSH_ALIAS" "find ~/$STAGING_PLUGIN_DIR -type d -exec chmod 755 {} + && find ~/$STAGING_PLUGIN_DIR -type f -exec chmod 644 {} +" >>"$LOG_FILE" 2>&1
 
   local expected local_hash staging_hash
   for file in ${SENTINEL_FILES:-${PLUGIN_MAIN_FILE:-}}; do
+    if grep -qx -- "$file" "$delete_file"; then
+      # A deleted sentinel must be absent on both destinations.
+      if [[ -e "$LOCAL_PLUGIN_DIR/$file" ]] || ssh -F "$HOME/.ssh/config" "$STAGING_SSH_ALIAS" "test -e ~/$STAGING_PLUGIN_DIR/$file" >>"$LOG_FILE" 2>&1; then
+        log_line "deleted_sentinel_still_present file=$file"
+        return 1
+      fi
+      continue
+    fi
     expected="$(sha256sum "$SOURCE_DIR/$file" | awk '{print $1}')"
     local_hash="$(sha256sum "$LOCAL_PLUGIN_DIR/$file" | awk '{print $1}')"
     staging_hash="$(ssh -F "$HOME/.ssh/config" "$STAGING_SSH_ALIAS" "sha256sum ~/$STAGING_PLUGIN_DIR/$file" | awk '{print $1}')"

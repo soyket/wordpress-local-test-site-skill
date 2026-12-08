@@ -169,6 +169,16 @@ original sites. Copy `templates/config-private-repo.env.example` to
 `config.env`; it adds `SYNC_RECORD`, `SOURCE_DIR`,
 `MASTER_SOURCE_DIR`, `MASTER_SHA`, `SYNC_OWNER`, `SYNC_REPO`.
 
+File deletions: a recorded path that is missing from `SOURCE_DIR`
+is **not** automatically a deletion. The poller checks git —
+`git diff --diff-filter=D last_sha..head_sha` (or `git log
+--diff-filter=D` when there is no last SHA) — and only then deletes
+that path from both destinations (logged as `deleted_file`). A
+missing path git does **not** report as deleted still fails the
+sync as `missing_source_file`. Renames work as delete-old +
+copy-new. See `references/poller-deletions.md`. The public poller
+(6a) does not need this: it rsyncs the whole tree with `--delete`.
+
 ## 7. Verification checklist
 
 After setup, and after any restore or poller change, check:
