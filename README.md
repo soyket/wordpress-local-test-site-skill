@@ -15,17 +15,24 @@ hostnames, and no plugin code. Fill in the placeholders in
 
 ## Quick start
 
-1. Read `SKILL.md`.
+1. Read `SKILL.md` — start with §0, the list of details to ask the
+   user for before you begin (public hostname, plugin, admin
+   credentials, remote hosts, tunnel token). Do not guess them.
 2. Install WordPress 7.1+ (PHP 8.3, SQLite) into `site/` and copy it
-   to `site-original/` — see SKILL.md §1. WordPress core, plugin code,
+   to `site-original/` — see SKILL.md §1 and the exact commands in
+   `references/wordpress-install.md`. WordPress core, plugin code,
    and databases are **not** in this repo; bring your own.
-3. Copy `scripts/router.php` and `cloudflare-shim/` into the test-site
-   root, and the `mu-plugins/` files into both sites'
+3. Copy `scripts/`, `cloudflare-shim/`, and `poller/` into the
+   test-site root (see the layout in SKILL.md), and the
+   `mu-plugins/` files into both sites'
    `wp-content/mu-plugins/`.
-4. Run `scripts/restore-test-sites.sh` (see SKILL.md §2–3).
+4. Create the Cloudflare Tunnel in the dashboard and get its token
+   (see `references/cloudflare-tunnel.md`), then run
+   `scripts/restore-test-sites.sh` (see SKILL.md §2–3).
 5. Copy `templates/config.env.example` to your poller state directory
-   as `config.env`, fill it in, and run `poller/sync-poller.sh` on a
-   schedule (for example every 120 seconds).
+   as `config.env`, fill it in, and run `poller/sync-poller.sh` on
+   a schedule (for example every 120 seconds via cron, see
+   SKILL.md §6).
 
 ## What is in this repo
 
@@ -39,7 +46,7 @@ hostnames, and no plugin code. Fill in the placeholders in
 | `poller/sync-poller.sh` | Branch poller: polls `git ls-remote`, syncs on SHA change only. |
 | `poller/sync-poller-private-repo.sh` | Same, for a private repo the poller cannot poll: watches a local JSON sync record and syncs only recorded pushed paths. |
 | `templates/` | `config.env.example`, `config-private-repo.env.example`, `ssh-config.example` — placeholders only. |
-| `references/` | Cloudflare Tunnel, remote hosting, the 198.18 egress-proxy discovery, troubleshooting. |
+| `references/` | WordPress install commands, Cloudflare Tunnel, remote hosting, the 198.18 egress-proxy discovery, private-poller file deletions, troubleshooting. |
 
 ## What is NOT included
 

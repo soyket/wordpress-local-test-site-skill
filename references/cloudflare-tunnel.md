@@ -9,6 +9,33 @@ is a Cloudflare Tunnel pointing at the local PHP server on
 The hostname is stable as long as the tunnel configuration is;
 the processes behind it are not.
 
+## Create the tunnel (ask the user for the token)
+
+Do this in the Cloudflare dashboard — there is no supported way to
+create a tunnel from the command line without an API token, so do
+not improvise one. Ask the user to do the dashboard steps, or to
+hand you the token through a secure channel:
+
+1. In the Cloudflare dashboard, go to **Zero Trust → Networks →
+   Tunnels → Create a tunnel**, choose **Cloudflared**, and give
+   the tunnel a name (for example `<project>-test`).
+2. On the install step, copy the **tunnel token** shown there.
+   That token is the secret this skill needs — it is what the
+   restore script reads from `TUNNEL_TOKEN` or a token file (below).
+   Cloudflare shows it only at creation time, so the user must save
+   it then.
+3. Still in the tunnel's settings, add a **public hostname**: the
+   hostname from SKILL.md §0 item 1, service type **HTTP**, URL
+   `http://127.0.0.1:8080` (the local PHP server). Cloudflare
+   creates the DNS record for the hostname automatically.
+4. Save the tunnel. The restore script starts `cloudflared tunnel
+   run` with the token; it does not create or edit the tunnel.
+
+If the user has no domain on Cloudflare, or no tunnel yet, stop
+here and ask: run local-only for now (the restore script reports
+`status=partial` with `tunnel=missing_token`), or create the
+domain/tunnel first. Do not invent a hostname.
+
 ## Token storage
 
 The tunnel token is a secret. Never commit it, never paste it into

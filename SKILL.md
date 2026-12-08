@@ -22,6 +22,56 @@ Read `references/` only for the step you are on. Do not copy
 WordPress core, plugin code, or databases from anywhere else in this
 repo — they are not here.
 
+## 0. Before you start — ask the user for these
+
+Do not guess any of these. If a value is missing, ask for it when
+you reach the step that needs it, then continue — do not stop the
+whole setup for one missing answer.
+
+1. **Public hostname** — the domain the test sites will be reached
+   at (for example `test.example.com`). Needed for the Cloudflare
+   Tunnel (§3). If the user has none, ask whether to use a
+   temporary tunnel URL instead, or to run local-only for now.
+2. **Plugin under test** — repo URL, slug, main plugin file, and
+   working branch name. Needed for §1 step 5 and §6.
+3. **Other plugins/themes to install** — names/versions (for
+   example Elementor, a forms plugin), or "none".
+4. **WordPress admin credentials** — admin username, password, and
+   email for the local sites. Never store them in this repo.
+5. **WordPress version** — default is the latest stable (7.1+).
+   Ask only if the user needs a specific version.
+6. **Remote hosting** — for each remote test site: SSH alias,
+   remote WordPress path, and which one is staging (branch) vs
+   main (`master`). Skip this whole part if there is no remote host.
+7. **Cloudflare Tunnel token** — ask the user to create the tunnel
+   (§3) and give you the token through a secure channel, never in
+   a file in this repo. Local-only setup works without it.
+8. **Poller schedule** — default every 120 s via cron (§6). Ask
+   only if the user wants a different interval or no poller.
+
+## Layout
+
+```
+<test-site-root>/                 # TEST_ROOT; the skill repo's files go here
+  site/                           # main site (working branch), served at /
+  site-original/                  # original site (master), served at /original/
+  scripts/
+    restore-test-sites.sh         # one-command restore (§2)
+    router.php                    # PHP server router
+  cloudflare-shim/                # DNS + TCP forwarders, resolv.conf (§3)
+  bin/                            # cloudflared + wp CLI, created/downloaded, not in repo
+  logs/                           # PHP/tunnel logs, mail capture, created, not in repo
+  mu-plugins/                     # source copies only — install into both sites (§1 step 6)
+  poller/                         # poller scripts; state lives OUTSIDE here (§6)
+```
+
+The skill repo itself is **not** the test-site root: copy
+`scripts/`, `cloudflare-shim/`, and `mu-plugins/` from it into the
+test-site root above. The poller state directory defaults to
+`~/.local/state/wordpress-test-sync` (public repo) or
+`~/.local/state/wordpress-test-sync-private` (private repo);
+override with `POLLER_STATE_DIR`.
+
 ## Prerequisites
 
 - Linux VM/container with `bash`, `curl`, `python3`, `git`, `rsync`,
@@ -36,16 +86,39 @@ repo — they are not here.
 
 ## 1. Create the two local sites
 
-1. Install WordPress (7.1+ recommended, PHP 8.3) into `site/`.
-   Use the SQLite database integration plugin so the database lives
-   in `site/wp-content/database/`; enable `WP_DEBUG` with logging on
-   and errors not shown on screen.
-2. Copy `site/` to `site-original/`. That copy is the comparison site;
+Full commands are in `references/wordpress-install.md` — follow
+them, do not improvise the install.
+
+1. Install WordPress (latest stable, 7.1+ recommended, PHP 8.3)
+   into `site/` with WP-CLI: download the WordPress tarball from
+   wordpress.org, download `wp-cli.phar`, create `wp-config.php`
+   with `wp core config` (get fresh salts from
+   `https://api.wordpress.org/secret-key/1.1/salt/`), then run
+   `wp core install` with the admin username/password/email from
+   §0 item 4 and the public hostname from §0 item 1 as the site URL.
+2. Install the **SQLite Database Integration** plugin
+   (wordpress.org plugin `sqlite-database-integration`, by the
+   WordPress Performance Team) and activate it — this is what makes
+   the database live in `site/wp-content/database/` as SQLite
+   instead of MySQL, with the `wp-content/db.php` drop-in it
+   generates. Without it, WordPress will look for MySQL and the
+   install will fail.
+3. In `wp-config.php`, enable `WP_DEBUG` with logging on and
+   errors not shown on screen (`WP_DEBUG=true`,
+   `WP_DEBUG_LOG=true`, `WP_DEBUG_DISPLAY=false`,
+   `SCRIPT_DEBUG=true`), and make the site URL dynamic so the
+   same install answers on both `http://127.0.0.1:8080` and the
+   public hostname: set `WP_HOME`/`WP_SITEURL` from
+   `$_SERVER['HTTP_HOST']` (and honour
+   `HTTP_X_FORWARDED_PROTO=https` so the tunnel serves HTTPS).
+   See `references/wordpress-install.md` for the exact block.
+4. Copy `site/` to `site-original/`. That copy is the comparison site;
    it follows `master`, the main site follows the working branch.
-3. Install the plugins/themes you need on both sites (for example
-   Elementor, a forms plugin, an email-log plugin). Keep the two sites'
-   plugin sets in sync except for the plugin under test.
-4. Copy the mu-plugins from `mu-plugins/` into
+5. Install the plugins/themes you need on both sites (from §0
+   item 3, for example Elementor, a forms plugin, an email-log
+   plugin). Keep the two sites' plugin sets in sync except for the
+   plugin under test.
+6. Copy the mu-plugins from `mu-plugins/` into
    `site/wp-content/mu-plugins/` **and**
    `site-original/wp-content/mu-plugins/`:
    - `mail-capture.php` — outgoing mail is written to
@@ -106,7 +179,7 @@ See `references/cloudflare-tunnel.md` for the full picture. In short:
 
 ## 4. Mu-plugins
 
-Already covered in §1, step 4. The mail-capture log path is relative
+Already covered in §1, step 6. The mail-capture log path is relative
 to `ABSPATH` (`<test-root>/logs/mail-capture.jsonl`). Nothing in
 `mu-plugins/` is plugin code and none of it belongs in a plugin repo.
 
@@ -139,7 +212,18 @@ machine.
    `ORIGINAL_PLUGIN_DIR`, `SENTINEL_FILES` (space-separated files
    whose SHA256 must match after sync; defaults to
    `PLUGIN_MAIN_FILE`).
-2. Run it on a schedule, for example with a 120 s cron/hook.
+2. Run it on a schedule. The scripts are standalone (no hook
+   runtime): the usual schedule is every 2 minutes via cron.
+   State lives in `POLLER_STATE_DIR` (default
+   `~/.local/state/wordpress-test-sync`); set that variable in
+   the cron line if you use a custom state directory. Example
+   (`crontab -e`, paths absolute):
+   ```cron
+   */2 * * * * /home/<user>/wordpress-test/poller/sync-poller.sh >> /home/<user>/.local/state/wordpress-test-sync/poller.log 2>&1
+   ```
+   The script takes a `flock`, so overlapping runs are safe, and
+   it stays silent on no-change/success — only the log and
+   `failure-count` change.
 3. Behaviour: `git ls-remote origin` for `ACTIVE_BRANCH` and for
    `master`. If neither changed, exit 0. If the branch changed, it
    fetches it into a detached `git worktree`, rsyncs
@@ -168,6 +252,25 @@ dir and to staging, so unpushed edits never reach the test sites.
 original sites. Copy `templates/config-private-repo.env.example` to
 `config.env`; it adds `SYNC_RECORD`, `SOURCE_DIR`,
 `MASTER_SOURCE_DIR`, `MASTER_SHA`, `SYNC_OWNER`, `SYNC_REPO`.
+Schedule it the same way as 6a, with
+`poller/sync-poller-private-repo.sh` and state directory
+`~/.local/state/wordpress-test-sync-private`.
+
+The sync record is the pushing agent's job, not the poller's:
+after **every confirmed push** to `ACTIVE_BRANCH`, the agent that
+pushed appends one entry to the JSON array at `SYNC_RECORD`
+(default `<source-dir>.muse-github-snapshot-sync.json`, next to
+the repo — never inside it, never committed):
+`{"owner": "<owner>", "repo": "<repo>", "branch":
+"<branch>", "source_dir": "<absolute path of SOURCE_DIR>",
+"commit_sha": "<full confirmed commit SHA>",
+"paths": ["<relative path>", ...]}` — `paths` are exactly the
+files in that push, in repo-relative form. The poller reads the
+newest entry matching owner/repo/branch/`source_dir` as the head,
+and the entries since `last-synced-sha` as the paths to sync.
+Never write a record entry for a push that has not been confirmed,
+and never use the observed branch head as the recorded head — a
+record entry is only proof of a push the agent itself confirmed.
 
 File deletions: a recorded path that is missing from `SOURCE_DIR`
 is **not** automatically a deletion. The poller checks git —
